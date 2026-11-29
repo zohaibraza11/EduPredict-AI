@@ -58,7 +58,7 @@ df = m.get_students()
 st.sidebar.markdown('<div class="brand">🎓 EduPredict AI</div>', unsafe_allow_html=True)
 st.sidebar.caption("School & College Performance Detection")
 page = st.sidebar.radio("Menu", ["🏛️ Dashboard", "➕ Predict & Save", "🔍 Student Records",
-                                 "⚠️ At-Risk Alerts", "📈 Analytics", "🧠 Model Comparison",
+                                 "⚠️ At-Risk Alerts", "📈 Analytics", "📏 Grading Criteria", "🧠 Model Comparison",
                                  "📘 AI Methodology", "📁 Batch Prediction"], label_visibility="collapsed")
 st.sidebar.markdown("---")
 st.sidebar.metric("Students on record", len(df))
@@ -140,6 +140,26 @@ elif page.endswith("Analytics"):
     st.dataframe(df.groupby("performance")[m.FEATURES].mean().reindex(m.LABELS).round(1), use_container_width=True)
     f = st.selectbox("Compare a factor", m.FEATURES)
     st.bar_chart(df.groupby("performance")[f].mean().reindex(m.LABELS))
+
+elif page.endswith("Grading Criteria"):
+    header("Grading Criteria", "How much each factor counts and which score gives which category")
+    a1, b1 = st.columns(2)
+    a1.markdown("**1. Weight of each factor**")
+    wt = pd.DataFrame({"Factor": [f.replace("_", " ").title() for f in m.WEIGHTS],
+                       "Weight (%)": [int(w * 100) for w in m.WEIGHTS.values()]})
+    a1.dataframe(wt.sort_values("Weight (%)", ascending=False), hide_index=True, use_container_width=True)
+    b1.markdown("**2. Weighted score to category**")
+    c = m.CUTS
+    b1.dataframe(pd.DataFrame({"Weighted score": [f"{c[0]} or below", f"{c[0]} to {c[1]}", f"{c[1]} to {c[2]}", f"above {c[2]}"],
+                               "Category": m.LABELS}), hide_index=True, use_container_width=True)
+    st.info("Score = sum of (factor x weight). No single factor decides the category: "
+            "for example a student with 40% attendance can still be Good if the other factors are strong. "
+            "The AI was not given this formula; it learned the pattern from 5000 labelled examples.")
+    st.markdown("**3. Try the calculator**")
+    cols = st.columns(4)
+    vals = {f: cols[i % 4].slider(f.replace("_", " ").title(), 0, 100, 70, key=f"gc_{f}") for i, f in enumerate(m.WEIGHTS)}
+    sc = m.grade_score(vals)
+    result_card(m.grade_category(sc), f"Weighted score: {sc:.1f}")
 
 elif page.endswith("Model Comparison"):
     header("Model Comparison", "Softmax Regression and Neural Network (self-written) and their Ensemble, tested on unseen students")
