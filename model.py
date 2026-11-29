@@ -1,7 +1,7 @@
 """EduPredict AI - core AI module.
 AI components (both written from scratch with NumPy):
-  1. K-Nearest Neighbours (KNN) classifier
-  2. Gaussian Naive Bayes classifier
+  1. Softmax Regression (multi-class logistic regression, gradient descent)
+  2. Neural Network (one hidden layer, backpropagation)
 Integration: soft voting (average of both probability outputs) = Ensemble.
 """
 import os, pickle, time
@@ -12,28 +12,27 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 TRAIN_PATH = os.path.join(BASE, "training_data.csv")
 STUDENTS_PATH = os.path.join(BASE, "student_records.csv")
 MODEL_PATH = os.path.join(BASE, "model_v3.pkl")
-FEATURES = ["attendance", "study_hours", "assignment_score", "quiz_score",
-            "midterm_score", "sleep_hours", "previous_gpa"]
+FEATURES = ["attendance", "assignment_score", "quiz_score", "class_test_score",
+            "preboard_score", "class_participation", "homework_completion"]
 LABELS = ["At Risk", "Average", "Good", "Excellent"]
 NAMES = ["Ali Raza","Ayesha Khan","Hamza Malik","Fatima Noor","Usman Tariq","Zainab Ahmed","Bilal Hussain","Maryam Iqbal","Hassan Ali","Sana Javed","Ahmed Raza","Hira Aslam","Talha Mahmood","Noor Fatima","Saad Ahmad","Iqra Shahid","Danish Butt","Laiba Khalid","Faizan Qureshi","Amna Siddiqui","Umer Farooq","Rabia Anwar","Shahid Mehmood","Sidra Yousaf","Kamran Akbar","Mahnoor Saleem","Waqas Ahmad","Areeba Zahid","Junaid Sheikh","Komal Rashid","Imran Haider","Anam Gul","Rizwan Ali","Hina Pervaiz","Arslan Mirza","Nimra Ashraf","Adeel Chaudhry","Sobia Kanwal","Naveed Aslam","Mehwish Ali","Fahad Nawaz","Tayyaba Riaz","Owais Raza","Bushra Tahir","Haris Javed","Rida Imran","Moiz Ahmed","Saima Bashir","Zeeshan Khan","Alishba Hassan"]
 
 
 # ---------------------------------------------------------------- data
-def generate_data(n=3000, seed=42):
+def generate_data(n=5000, seed=42):
     """Generates sample student data (NumPy + Pandas) and labels it from a weighted score."""
     rng = np.random.default_rng(seed)
+    def pct(mu, sd):                                       # score in the range 0-100
+        return rng.normal(mu, sd, n).clip(0, 100)
     df = pd.DataFrame({
-        "attendance": rng.normal(80, 12, n).clip(30, 100),
-        "study_hours": rng.normal(3, 1.5, n).clip(0, 10),
-        "assignment_score": rng.normal(70, 15, n).clip(0, 100),
-        "quiz_score": rng.normal(68, 16, n).clip(0, 100),
-        "midterm_score": rng.normal(65, 17, n).clip(0, 100),
-        "sleep_hours": rng.normal(7, 1.2, n).clip(3, 10),
-        "previous_gpa": rng.normal(2.8, 0.6, n).clip(1, 4),
+        "attendance": pct(80, 12), "assignment_score": pct(70, 15), "quiz_score": pct(68, 16),
+        "class_test_score": pct(66, 16), "preboard_score": pct(65, 17),
+        "class_participation": pct(70, 15), "homework_completion": pct(75, 15),
     }).round(2)
-    score = (0.20 * df.attendance + 0.10 * df.study_hours * 10 + 0.15 * df.assignment_score
-             + 0.15 * df.quiz_score + 0.20 * df.midterm_score + 0.05 * df.sleep_hours * 10
-             + 0.15 * df.previous_gpa * 25 + rng.normal(0, 1, n))  # noise = real-life unpredictability
+    # weighted score: preboard and class tests count most, then attendance and homework
+    score = (0.15 * df.attendance + 0.10 * df.assignment_score + 0.10 * df.quiz_score
+             + 0.15 * df.class_test_score + 0.25 * df.preboard_score
+             + 0.10 * df.class_participation + 0.15 * df.homework_completion)
     df["performance"] = pd.cut(score, [-np.inf, 62, 70, 77, np.inf], labels=LABELS).astype(str)
     return df
 
@@ -63,43 +62,61 @@ def add_student(name, vals, label):
     return row["id"]
 
 
-# ------------------------------------------------- AI component 1: KNN
-class KNN:
-    """Predicts by majority vote of the k closest students (Euclidean distance)."""
-    def __init__(self, k=7):
-        self.k = k
+def _softmax(scores):
+    e = np.exp(scores - scores.max(1, keepdims=True))      # subtract max for numerical stability
+    return e / e.sum(1, keepdims=True)
+
+
+def _prepare(X, y=None, fit_scaler=None):
+    """Standardises features; one-hot encodes labels when given."""
+    return (X - fit_scaler[0]) / fit_scaler[1]
+
+
+# ------------------------------------- AI component 1: Softmax Regression
+class SoftmaxRegression:
+    """Multi-class logistic regression trained with gradient descent."""
+    def __init__(self, lr=0.5, epochs=2000):
+        self.lr, self.epochs = lr, epochs
 
     def fit(self, X, y):
-        self.mu, self.sd = X.mean(0), X.std(0) + 1e-9      # standardise features
-        self.X, self.y = (X - self.mu) / self.sd, np.asarray(y)
+        self.sc = (X.mean(0), X.std(0) + 1e-9)
+        Z = _prepare(X, fit_scaler=self.sc)
+        Y = (np.asarray(y)[:, None] == np.array(LABELS)[None]).astype(float)
+        self.W, self.b = np.zeros((Z.shape[1], len(LABELS))), np.zeros(len(LABELS))
+        for _ in range(self.epochs):
+            G = (_softmax(Z @ self.W + self.b) - Y) / len(Z)   # error signal
+            self.W -= self.lr * (Z.T @ G)
+            self.b -= self.lr * G.sum(0)
         return self
 
     def proba(self, X):
-        out = []
-        for i in range(0, len(X), 500):                    # chunks keep memory low
-            Z = (X[i:i + 500] - self.mu) / self.sd
-            d = (Z ** 2).sum(1)[:, None] - 2 * Z @ self.X.T + (self.X ** 2).sum(1)[None, :]
-            votes = self.y[np.argsort(d, axis=1)[:, :self.k]]
-            out += [[(v == c).mean() for c in LABELS] for v in votes]
-        return np.array(out)
+        return _softmax(_prepare(X, fit_scaler=self.sc) @ self.W + self.b)
 
 
-# ---------------------------------------- AI component 2: Naive Bayes
-class NaiveBayes:
-    """Gaussian Naive Bayes: P(class) x product of P(feature | class)."""
+# ------------------------------------------ AI component 2: Neural Network
+class NeuralNetwork:
+    """Input -> 16 ReLU neurons -> softmax output, trained by backpropagation."""
+    def __init__(self, hidden=16, lr=0.2, epochs=2500, seed=0):
+        self.h, self.lr, self.epochs, self.seed = hidden, lr, epochs, seed
+
     def fit(self, X, y):
-        y = np.asarray(y)
-        self.prior = np.array([(y == c).mean() for c in LABELS])
-        self.mean = np.array([X[y == c].mean(0) for c in LABELS])
-        self.var = np.array([X[y == c].var(0) + 1e-6 for c in LABELS])
+        rng = np.random.default_rng(self.seed)
+        self.sc = (X.mean(0), X.std(0) + 1e-9)
+        Z = _prepare(X, fit_scaler=self.sc)
+        Y = (np.asarray(y)[:, None] == np.array(LABELS)[None]).astype(float)
+        self.W1, self.b1 = rng.normal(0, 0.5, (Z.shape[1], self.h)), np.zeros(self.h)
+        self.W2, self.b2 = rng.normal(0, 0.5, (self.h, len(LABELS))), np.zeros(len(LABELS))
+        for _ in range(self.epochs):
+            H = np.maximum(0, Z @ self.W1 + self.b1)           # forward pass
+            G = (_softmax(H @ self.W2 + self.b2) - Y) / len(Z)
+            dH = (G @ self.W2.T) * (H > 0)                     # backward pass
+            self.W2 -= self.lr * (H.T @ G); self.b2 -= self.lr * G.sum(0)
+            self.W1 -= self.lr * (Z.T @ dH); self.b1 -= self.lr * dH.sum(0)
         return self
 
     def proba(self, X):
-        ll = -0.5 * (np.log(2 * np.pi * self.var)[None] + (X[:, None, :] - self.mean[None]) ** 2 / self.var[None]).sum(2)
-        ll += np.log(self.prior + 1e-12)[None]
-        ll -= ll.max(1, keepdims=True)                     # numerical stability
-        p = np.exp(ll)
-        return p / p.sum(1, keepdims=True)
+        H = np.maximum(0, _prepare(X, fit_scaler=self.sc) @ self.W1 + self.b1)
+        return _softmax(H @ self.W2 + self.b2)
 
 
 # ------------------------------------------------------- evaluation
@@ -127,7 +144,8 @@ def train():
     idx = np.random.default_rng(42).permutation(len(df))
     cut = int(0.8 * len(df))
     tr, te = idx[:cut], idx[cut:]
-    models = {"KNN": KNN(7).fit(X[tr], y[tr]), "Naive Bayes": NaiveBayes().fit(X[tr], y[tr])}
+    models = {"Softmax Regression": SoftmaxRegression().fit(X[tr], y[tr]),
+              "Neural Network": NeuralNetwork().fit(X[tr], y[tr])}
     probs, ev = {}, {}
     for name, mod in models.items():
         t = time.perf_counter()
@@ -135,9 +153,9 @@ def train():
         dt = time.perf_counter() - t
         ev[name] = metrics(y[te], np.array(LABELS)[probs[name].argmax(1)])
         ev[name]["time"] = dt
-    ens = (probs["KNN"] + probs["Naive Bayes"]) / 2
+    ens = (probs["Softmax Regression"] + probs["Neural Network"]) / 2
     ev["Ensemble"] = metrics(y[te], np.array(LABELS)[ens.argmax(1)])
-    ev["Ensemble"]["time"] = ev["KNN"]["time"] + ev["Naive Bayes"]["time"]
+    ev["Ensemble"]["time"] = ev["Softmax Regression"]["time"] + ev["Neural Network"]["time"]
     bundle = {"models": models, "eval": ev, "n_train": len(tr), "n_test": len(te)}
     with open(MODEL_PATH, "wb") as f:
         pickle.dump(bundle, f)
@@ -188,11 +206,12 @@ def suggestions(r: dict):
     """Simple advice based on weak areas."""
     tips = []
     if r["attendance"] < 75: tips.append("Keep attendance above 75% and avoid missing classes.")
-    if r["study_hours"] < 2.5: tips.append("Build a routine of at least 3 hours of study per day.")
     if r["assignment_score"] < 60: tips.append("Complete assignments on time and with care.")
     if r["quiz_score"] < 60: tips.append("Revise regularly for quizzes.")
-    if r["midterm_score"] < 55: tips.append("Review weak midterm topics again with your teacher.")
-    if r["sleep_hours"] < 6: tips.append("Sleep 7-8 hours to improve focus.")
+    if r["class_test_score"] < 55: tips.append("Review weak class-test topics again with your teacher.")
+    if r["preboard_score"] < 55: tips.append("Practise past papers and revise weak chapters before the board exams.")
+    if r["class_participation"] < 50: tips.append("Take part in class discussions and ask questions.")
+    if r["homework_completion"] < 70: tips.append("Complete homework regularly.")
     return tips or ["Great job! Keep up the consistency."]
 
 
