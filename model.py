@@ -15,7 +15,21 @@ MODEL_PATH = os.path.join(BASE, "model_v3.pkl")
 FEATURES = ["attendance", "assignment_score", "quiz_score", "class_test_score",
             "preboard_score", "class_participation", "homework_completion"]
 LABELS = ["At Risk", "Average", "Good", "Excellent"]
+# Grading criteria used to label the sample data (weights add up to 1.0)
+WEIGHTS = {"attendance": 0.15, "assignment_score": 0.10, "quiz_score": 0.10, "class_test_score": 0.15,
+           "preboard_score": 0.25, "class_participation": 0.10, "homework_completion": 0.15}
+CUTS = [62, 70, 77]          # score limits: At Risk | Average | Good | Excellent
 NAMES = ["Ali Raza","Ayesha Khan","Hamza Malik","Fatima Noor","Usman Tariq","Zainab Ahmed","Bilal Hussain","Maryam Iqbal","Hassan Ali","Sana Javed","Ahmed Raza","Hira Aslam","Talha Mahmood","Noor Fatima","Saad Ahmad","Iqra Shahid","Danish Butt","Laiba Khalid","Faizan Qureshi","Amna Siddiqui","Umer Farooq","Rabia Anwar","Shahid Mehmood","Sidra Yousaf","Kamran Akbar","Mahnoor Saleem","Waqas Ahmad","Areeba Zahid","Junaid Sheikh","Komal Rashid","Imran Haider","Anam Gul","Rizwan Ali","Hina Pervaiz","Arslan Mirza","Nimra Ashraf","Adeel Chaudhry","Sobia Kanwal","Naveed Aslam","Mehwish Ali","Fahad Nawaz","Tayyaba Riaz","Owais Raza","Bushra Tahir","Haris Javed","Rida Imran","Moiz Ahmed","Saima Bashir","Zeeshan Khan","Alishba Hassan"]
+
+
+def grade_score(vals):
+    """Weighted score (0-100) of one student from the grading criteria."""
+    return sum(w * float(vals[f]) for f, w in WEIGHTS.items())
+
+
+def grade_category(score):
+    """Category that belongs to a weighted score."""
+    return LABELS[sum(score > c for c in CUTS)]
 
 
 # ---------------------------------------------------------------- data
@@ -29,11 +43,8 @@ def generate_data(n=5000, seed=42):
         "class_test_score": pct(66, 16), "preboard_score": pct(65, 17),
         "class_participation": pct(70, 15), "homework_completion": pct(75, 15),
     }).round(2)
-    # weighted score: preboard and class tests count most, then attendance and homework
-    score = (0.15 * df.attendance + 0.10 * df.assignment_score + 0.10 * df.quiz_score
-             + 0.15 * df.class_test_score + 0.25 * df.preboard_score
-             + 0.10 * df.class_participation + 0.15 * df.homework_completion)
-    df["performance"] = pd.cut(score, [-np.inf, 62, 70, 77, np.inf], labels=LABELS).astype(str)
+    score = sum(w * df[f] for f, w in WEIGHTS.items())   # weighted score (see WEIGHTS)
+    df["performance"] = pd.cut(score, [-np.inf, *CUTS, np.inf], labels=LABELS).astype(str)
     return df
 
 
