@@ -56,7 +56,7 @@ clf = get_model()
 df = m.get_students()
 
 st.sidebar.markdown('<div class="brand">🎓 EduPredict AI</div>', unsafe_allow_html=True)
-st.sidebar.caption("Student Performance Detection System")
+st.sidebar.caption("School & College Performance Detection")
 page = st.sidebar.radio("Menu", ["🏛️ Dashboard", "➕ Predict & Save", "🔍 Student Records",
                                  "⚠️ At-Risk Alerts", "📈 Analytics", "🧠 Model Comparison",
                                  "📘 AI Methodology", "📁 Batch Prediction"], label_visibility="collapsed")
@@ -82,19 +82,19 @@ elif page.endswith("Predict & Save"):
         name = st.text_input("Student name")
         c1, c2 = st.columns(2)
         att = c1.slider("Attendance (%)", 0, 100, 80)
-        study = c1.slider("Daily study hours", 0.0, 10.0, 3.0, 0.5)
         assign = c1.slider("Assignment score", 0, 100, 70)
         quiz = c1.slider("Quiz score", 0, 100, 65)
-        mid = c2.slider("Midterm score", 0, 100, 65)
-        sleep = c2.slider("Sleep hours", 3.0, 10.0, 7.0, 0.5)
-        gpa = c2.slider("Previous GPA", 1.0, 4.0, 2.8, 0.1)
+        test = c1.slider("Class test score", 0, 100, 65)
+        pre = c2.slider("Preboard score", 0, 100, 65)
+        part = c2.slider("Class participation (teacher rating)", 0, 100, 70)
+        hw = c2.slider("Homework completion (%)", 0, 100, 75)
         go = st.form_submit_button("🚀 Predict & Save")
     if go:
         if not name.strip():
             st.error("Please enter the student name.")
         else:
-            vals = dict(attendance=att, study_hours=study, assignment_score=assign,
-                        quiz_score=quiz, midterm_score=mid, sleep_hours=sleep, previous_gpa=gpa)
+            vals = dict(attendance=att, assignment_score=assign, quiz_score=quiz, class_test_score=test,
+                        preboard_score=pre, class_participation=part, homework_completion=hw)
             label, proba = m.predict(clf, pd.DataFrame([vals]))
             sid = m.add_student(name.strip(), vals, label)
             st.success(f"Saved as {sid}. Total students on record: {len(df) + 1}")
@@ -131,8 +131,8 @@ elif page.endswith("At-Risk Alerts"):
     risk = df[df.performance == "At Risk"].copy()
     risk["main_concern"] = risk.apply(lambda r: m.suggestions(r[m.FEATURES].to_dict())[0], axis=1)
     st.metric("Students at risk", len(risk))
-    st.dataframe(risk[["id", "name", "attendance", "midterm_score", "previous_gpa", "main_concern"]]
-                 .sort_values("midterm_score"), hide_index=True, use_container_width=True)
+    st.dataframe(risk[["id", "name", "attendance", "preboard_score", "homework_completion", "main_concern"]]
+                 .sort_values("preboard_score"), hide_index=True, use_container_width=True)
 
 elif page.endswith("Analytics"):
     header("Analytics", "How each factor relates to performance")
@@ -142,7 +142,7 @@ elif page.endswith("Analytics"):
     st.bar_chart(df.groupby("performance")[f].mean().reindex(m.LABELS))
 
 elif page.endswith("Model Comparison"):
-    header("Model Comparison", "KNN and Naive Bayes (self-written) and their Ensemble, tested on unseen students")
+    header("Model Comparison", "Softmax Regression and Neural Network (self-written) and their Ensemble, tested on unseen students")
     ev = clf["eval"]
     st.caption(f"Trained on {clf['n_train']} students, tested on {clf['n_test']} unseen students.")
     tbl = pd.DataFrame({n: {"Accuracy": e["accuracy"], "Precision": e["precision"], "Recall": e["recall"],
@@ -164,18 +164,18 @@ elif page.endswith("Model Comparison"):
 elif page.endswith("AI Methodology"):
     header("AI Methodology & Ethics", "Why these techniques, how they work, and their limits")
     st.markdown("""
-**Problem:** Detect early which students are *At Risk* so teachers can help them in time.
+**Problem:** Detect early which school or college students are *At Risk* so teachers can help them in time. Only factors a teacher can observe and record are used: attendance, assignments, quizzes, class tests, preboard score, class participation and homework completion.
 
-**Why KNN?** Students with similar attendance, marks and habits tend to perform similarly. KNN uses exactly this idea.
-**Why Naive Bayes?** It is fast, works with small data and gives clear probabilities for each class.
+**Why Softmax Regression?** Performance grows steadily with these factors, so a linear model that learns one weight per factor suits the problem and is easy to explain.
+**Why a Neural Network?** It can also learn non-linear patterns, for example weak preboard marks matter more when attendance is also low.
 
-**KNN - step by step**
-1. Standardise all 7 features. 2. Measure the distance from the new student to every training student.
-3. Take the 7 nearest. 4. The majority class among them is the prediction.
+**Softmax Regression - step by step**
+1. Standardise the 7 factors. 2. Give each factor a weight and add them up into a score for every class.
+3. Turn the scores into probabilities (softmax). 4. Compare with the true class and nudge the weights (gradient descent). 5. Repeat 2000 times.
 
-**Naive Bayes - step by step**
-1. Learn each class's prior probability, and the mean and variance of every feature in that class.
-2. For a new student multiply prior x likelihood of each feature (Gaussian). 3. The class with the highest probability wins.
+**Neural Network - step by step**
+1. Standardise the factors. 2. Pass them through 16 hidden neurons (ReLU). 3. The output layer gives the probability of each class.
+4. Backpropagation sends the error backwards and adjusts all weights. 5. Repeat 2500 times.
 
 **Integration (Ensemble):** both models output class probabilities; the system averages them (soft voting). One model's weakness is covered by the other.
 
@@ -183,7 +183,7 @@ elif page.endswith("AI Methodology"):
 - **Privacy:** student records are personal data; use only with permission and keep them secure.
 - **Bias:** the model must not judge a student by gender, background or similar traits. None are used here.
 - **Misuse:** the result is a *support tool*, not a final judgement. A teacher must make the decision, and a label must never be used to punish.
-- **Limitations:** the data is synthetic, so real-world accuracy would be lower. Only 7 factors are considered.
+- **Limitations:** the data is synthetic and its labels follow a clear formula, so accuracy on real students would be lower. Only 7 factors are considered.
 """)
 
 else:
